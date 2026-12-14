@@ -16,7 +16,7 @@ spec:
         app: ws-pubsub-prod
     spec:
       nodeSelector:
-        DPSRV_REGION: cnt-use1
+        DPSRV_REGION: hc-ash
       containers:
         - name: ws-pubsub
           image: maxfortun/private:ws-pubsub-1.0.1
