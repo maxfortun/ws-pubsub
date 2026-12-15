@@ -50,10 +50,19 @@ function redisOptions(realm, secrets) {
  *
  * options: registry (or null), platform (RedisStreams, or null), strict,
  *   allowedOrigins (for platform realms), env, gatewayId, group,
- *   consumer, responseTtl, onReply(data)
+ *   consumer, responseTtl, onReply(data), onBroadcast(realmId, data),
+ *   onControl(data)
+ *
+ * Broadcasts (sent to a realm's sockets by their meta) go to
+ * onBroadcast(realmId, data, { platform }): platform realms share
+ * ws-<env>.bcast on the platform Redis, each entry naming its realm;
+ * a registered realm's are ws-<env>.bcast.<realm> on its own Redis,
+ * read while it has connections here. Platform entries with a `wsctl`
+ * (operator requests, e.g. list_sockets) go to onControl instead.
  */
 export function createRouter(options) {
-	const { registry, platform, strict, allowedOrigins, env, gatewayId, onReply } = options;
+	const { registry, platform, strict, allowedOrigins, env, gatewayId, onReply, onBroadcast = () => {}, onControl = () => {} } = options;
+	const broadcastTopic = realmId => `ws-${env}.bcast.${realmId}`;
 	const transports = new Map(); // "<realm>:<revision>" -> { streams, refs, subs: Map(topic -> { stop, refs }) }
 
 	const transportFor = (realm, secrets) => {
@@ -80,21 +89,32 @@ export function createRouter(options) {
 		return t;
 	};
 
-	const subscribeReplies = (t, topic) => {
-		let sub = t.subs.get(topic);
+	// Refcounted subscriptions: key -> { refs, stop }
+	const acquire = (subs, key, start) => {
+		let sub = subs.get(key);
 		if(!sub) {
-			sub = { refs: 0, stop: t.streams.subscribeStream(topic, onReply) };
-			t.subs.set(topic, sub);
+			sub = { refs: 0, stop: start() };
+			subs.set(key, sub);
 		}
 		sub.refs++;
 	};
-
-	const release = (t, topic) => {
-		const sub = t.subs.get(topic);
+	const unref = (subs, key) => {
+		const sub = subs.get(key);
 		if(sub && --sub.refs === 0) {
 			sub.stop();
-			t.subs.delete(topic);
+			subs.delete(key);
 		}
+	};
+
+	const subscribeReplies = (t, topic, realmId) => {
+		acquire(t.subs, topic, () => t.streams.subscribeStream(topic, onReply));
+		const bcast = broadcastTopic(realmId);
+		acquire(t.subs, 'bcast:' + bcast, () => t.streams.subscribeBroadcast(bcast, data => onBroadcast(realmId, data, { platform: false })));
+	};
+
+	const release = (t, topic, realmId) => {
+		unref(t.subs, topic);
+		unref(t.subs, 'bcast:' + broadcastTopic(realmId));
 		if(--t.refs === 0) {
 			transports.delete(t.key);
 			t.streams.close();
@@ -102,6 +122,14 @@ export function createRouter(options) {
 		}
 	};
 
+	// Platform realms are named by clients, so they share one broadcast
+	// stream (one reader, however many realm names); each entry names its realm
+	if(platform?.broadcastStream) {
+		platform.subscribeBroadcast(platform.broadcastStream, data => {
+			if(typeof data?.wsctl === 'string') onControl(data);
+			else if(typeof data?.realm === 'string') onBroadcast(data.realm, data, { platform: true });
+		});
+	}
 	const platformRoute = (realmId, origin) => {
 		if(!platform) {
 			throw new RouteError(1008, 'Unknown realm');
@@ -174,10 +202,11 @@ export function createRouter(options) {
 			}
 
 			const t = transportFor(realm, secrets);
-			subscribeReplies(t, replyTopic);
+			subscribeReplies(t, replyTopic, realm.id);
 			let released = false;
 			return {
 				realm,
+				replyTopic,
 				limits: realm.limits || null,
 				publish: data => {
 					data.addr.topic = replyTopic;
@@ -186,7 +215,7 @@ export function createRouter(options) {
 				release: () => {
 					if(!released) {
 						released = true;
-						release(t, replyTopic);
+						release(t, replyTopic, realm.id);
 					}
 				},
 			};

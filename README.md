@@ -92,6 +92,58 @@ Write to `addr.topic` (a field `message` holding JSON):
 
 `message` and `wsctl` may be combined; the message is sent first.
 
+## Broadcasts: backend → sockets by meta
+
+To reach sockets without knowing their ids (e.g. all of a user's open
+pages), a backend writes to its realm's broadcast stream, a field `message`
+holding JSON:
+
+```json
+{ "realm": "dating", "match": { "user_id": "…" }, "message": "<sent to the client as-is>" }
+```
+
+| Realm | Stream | `realm` field |
+|---|---|---|
+| platform | `ws-<ENV>.bcast` (one for all platform realms, on the platform Redis) | required: which realm's sockets |
+| registered | `ws-<ENV>.bcast.<realm>` on the realm's own Redis | ignored |
+
+Every gateway process reads the stream (plain `XREAD`, no consumer group)
+and sends `message` to each of its sockets that belongs to that realm, routed
+the same way (a broadcast on the platform stream never reaches a registered
+realm's sockets, nor the other way round), and whose meta has every
+`match` key with an equal value. `match` must be a non-empty object of
+strings, numbers or booleans; anything else matches nothing, so there is no
+broadcast to a whole realm. Only `message` is delivered: no `wsctl`.
+Entries are only seen by gateways reading at the time (no backlog), and the
+stream is trimmed to `WS_RESPONSE_TTL`. Writers should trim it too, e.g.
+`XADD ws-prod.bcast MAXLEN ~ 10000 * message <json>`.
+
+## CLI
+
+`app/bin/ws-pubsub.js` (`npx ws-pubsub` in `app/`) works on the Redis the
+gateways use. Its credentials are that Redis's: `--redis redis://...` or
+`REDIS_URL` / `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` (prefer the env:
+command lines are visible to other users of the machine). `--env` (or `ENV`)
+is required.
+
+```sh
+ws-pubsub topics --env dev                        # streams, length, last entry, consumer groups
+ws-pubsub sockets --env dev [--realm dating]      # open sockets of all gateways, with meta
+ws-pubsub sub --env dev ws-dev.req.dating         # entries as JSON lines, until Ctrl-C
+ws-pubsub sub --env dev ws-dev.bcast --from 0 --count 10 --raw
+echo '{"x":1}' | ws-pubsub pub --env dev some.stream    # one entry per stdin line
+ws-pubsub bcast --env dev --realm dating --match user_id=... 'hello'
+ws-pubsub send --env dev --ws <ws> --topic <topic> 'hello'   # ws, topic from sockets
+```
+
+`sockets` asks every gateway process over the platform broadcast stream
+(`{ wsctl: 'list_sockets', reply_to: 'ws-<ENV>.ctl.<id>' }`); each writes its
+sockets to `reply_to`, which expires after a minute. Meta keys that look like
+secrets or identity payloads (token, secret, password, key, cookie, user_info,
+auth*) are `[redacted]` by the gateway: they never leave it. Agent-mode
+gateways (no platform Redis) don't answer. `--json` gives JSON lines for
+`topics` and `sockets`, for piping into `jq`.
+
 ## Settings
 
 | Env | Default | Meaning |

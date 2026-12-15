@@ -17,7 +17,7 @@ const BLOCK_MS = 5000;
  * options: redis_host, redis_port, redis_password, redis_username, redis_db,
  *   redis_tls ({ ca, cert, key } or true), redis_sentinels, redis_master,
  *   redis_sentinel_password, redis_req_channel_prefix,
- *   redis_res_channel_prefix, group, consumer, gateway_id, realm_ttl,
+ *   redis_res_channel_prefix, redis_bcast_channel, group, consumer, gateway_id, realm_ttl,
  *   response_ttl, subscribe_platform (default true)
  */
 export default function RedisStreams(options) {
@@ -29,6 +29,8 @@ export default function RedisStreams(options) {
 	this.gateway_id = uuid;
 
 	const res_stream = `${options.redis_res_channel_prefix}${uuid}`;
+	// Where this process's platform sockets are replied to
+	this.res_stream = res_stream;
 
 	const createRedisClient = () => {
 		const tls = options.redis_tls ? { tls: true, ...(typeof options.redis_tls === 'object' && options.redis_tls) } : {};
@@ -200,6 +202,62 @@ export default function RedisStreams(options) {
 			reader?.disconnect().catch(() => {});
 		};
 	};
+
+	/**
+	 * Read every entry of `stream` written from now on (plain XREAD, no
+	 * group: every gateway process sees all of them) and call callback(data).
+	 * For broadcasts. Returns stop(). Kept trimmed and expiring like reply
+	 * streams.
+	 */
+	this.subscribeBroadcast = (stream, callback) => {
+		let stopped = false;
+		let reader = null;
+		replyStreams.add(stream);
+
+		(async () => {
+			let errorCount = 0;
+			let lastId = '$';
+			debug('subscribe broadcast:', stream);
+			while(!stopped && !closed) {
+				try {
+					if(!reader?.isOpen) {
+						reader = createRedisClient();
+						await connect(reader);
+					}
+					const streams = await reader.xRead([{ key: stream, id: lastId }], { COUNT: 100, BLOCK: BLOCK_MS });
+					errorCount = 0;
+					for(const s of streams || []) {
+						for(const { id, message } of s.messages) {
+							lastId = id;
+							try {
+								callback(JSON.parse(message.message));
+							} catch(err) {
+								debug('Bad broadcast on', stream, err.message);
+							}
+						}
+					}
+				} catch(err) {
+					if(stopped || closed) break;
+					errorCount++;
+					const delay = Math.min(errorCount * 1000, maxRetryDelay);
+					debug('Error reading broadcast %s (attempt %d), retrying in %dms: %s', stream, errorCount, delay, err.message || err);
+					try { await reader?.disconnect(); } catch {}
+					reader = null;
+					await sleep(delay);
+				}
+			}
+			try { await reader?.disconnect(); } catch {}
+		})();
+
+		return () => {
+			stopped = true;
+			replyStreams.delete(stream);
+			reader?.disconnect().catch(() => {});
+		};
+	};
+
+	// Platform broadcasts, all realms: ws-<ENV>.bcast
+	this.broadcastStream = options.redis_bcast_channel;
 
 	this.close = async () => {
 		closed = true;

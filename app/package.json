@@ -1,8 +1,11 @@
 {
   "type": "module",
+  "bin": {
+    "ws-pubsub": "bin/ws-pubsub.js"
+  },
   "scripts": {
     "start": "nodemon cluster.js",
-    "test": "node --test --test-timeout=60000 --test-force-exit 'test/**/*.test.js'",
+    "test": "node --test --test-concurrency=1 --test-timeout=60000 --test-force-exit 'test/**/*.test.js'",
     "lint": "eslint"
   },
   "dependencies": {

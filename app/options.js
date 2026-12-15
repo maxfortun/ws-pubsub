@@ -34,6 +34,8 @@ const pubSub = MODE === 'hosted' ? new RedisStreams({
 	redis_sentinel_password: process.env.REDIS_PASSWORD,
 	redis_req_channel_prefix: 'ws-' + ENV + '.req.',
 	redis_res_channel_prefix: 'ws-' + ENV + '.res.',
+	// Broadcasts to a realm's sockets by their meta (see README)
+	redis_bcast_channel: 'ws-' + ENV + '.bcast',
 	group: 'ws-pubsub-' + ENV,
 	consumer: 'ws-pubsub-' + ENV,
 	gateway_id: gatewayId,
@@ -66,6 +68,8 @@ export default {
 	// stop other sites from opening a websocket with the user's cookies.
 	allowed_origins: list(process.env.WS_ALLOWED_ORIGINS),
 	pubSub,
+	// Replies to operator requests (list_sockets) go to streams named so
+	ctl_channel_prefix: 'ws-' + ENV + '.ctl.',
 	mode: MODE,
 	routing: {
 		registry,

@@ -13,6 +13,21 @@ import { encodeFrame } from './pubsub/frames.js';
 
 const sockets = {};
 
+// A broadcast's `match`: a non-empty object of meta values (strings,
+// numbers, booleans) that a socket's meta must all equal
+// Meta as operators see it: secrets (tokens, passwords, keys) never leave
+const SECRET_KEY = /token|secret|password|passwd|key|cookie|user_info|auth(?!FailCount)/i;
+export function redactMeta(meta) {
+	return Object.fromEntries(Object.entries(meta || {}).map(([k, v]) => [k, SECRET_KEY.test(k) ? '[redacted]' : v]));
+}
+
+export function matchesMeta(meta, match) {
+	if(!match || typeof match !== 'object' || Array.isArray(match)) return false;
+	const entries = Object.entries(match);
+	if(!entries.length) return false;
+	return entries.every(([key, value]) => ['string', 'number', 'boolean'].includes(typeof value) && meta?.[key] === value);
+}
+
 const header = (req, name) => {
 	const value = req.headers[name];
 	return typeof value === 'string' ? value.slice(0, 512) : undefined;
@@ -47,7 +62,7 @@ export default async function worker(workerId) {
 	const path = options.ws_path;
 
 	// Replies from realm backends are delivered like platform replies
-	const router = createRouter({ ...options.routing, platform: options.pubSub, onReply: data => deliver(data) });
+	const router = createRouter({ ...options.routing, platform: options.pubSub, onReply: data => deliver(data), onBroadcast: (realmId, data, via) => broadcast(realmId, data, via), onControl: data => control(data) });
 
 	const webSocketServer = new WebSocketServer({ 
 		host,
@@ -66,6 +81,8 @@ export default async function worker(workerId) {
 		// Facts about the connection, from the request itself only (never from
 		// subprotocol values, which the client chooses). Sent once, on open.
 		const conn = connectionInfo(req, options);
+		socket.openedAt = Date.now();
+		socket.origin = conn.origin;
 
 		socket.custom = {
 			protocols: [],
@@ -110,7 +127,12 @@ export default async function worker(workerId) {
 		const routed = router.route(realm, { origin: conn.origin, headers, conn });
 		let route = null;
 		let refused = false;
-		routed.then(r => { route = r; }, err => {
+		routed.then(r => {
+			route = r;
+			// Which broadcasts reach this socket: its realm's, from where it's routed
+			socket.broadcastFrom = { realm: r.realm?.id || realm, platform: !r.realm };
+			socket.replyTopic = r.replyTopic || options.pubSub?.res_stream;
+		}, err => {
 			refused = true;
 			debug(workerId, uuid, 'refused', realm, err.message);
 			delete sockets[uuid];
@@ -198,6 +220,50 @@ export default async function worker(workerId) {
 			}
 		}
 	}
+	// A backend's message to every socket of its realm whose meta matches,
+	// e.g. { realm: 'dating', match: { user_id }, message }
+	function broadcast(realmId, data, { platform }) {
+		if(typeof data?.message !== 'string') return;
+		let sent = 0;
+		for(const socket of Object.values(sockets)) {
+			const from = socket.broadcastFrom;
+			if(from?.realm !== realmId || from.platform !== platform) continue;
+			if(!matchesMeta(socket.meta, data.match)) continue;
+			socket.send(data.message);
+			sent++;
+		}
+		debug(workerId, 'broadcast', realmId, data.match, 'to', sent);
+	}
+
+	// Operator requests on the platform broadcast stream (see the CLI,
+	// bin/ws-pubsub.js). list_sockets: each process writes its sockets, meta
+	// redacted, to reply_to (ws-<ENV>.ctl.*, expiring)
+	async function control(data) {
+		if(data.wsctl !== 'list_sockets') return;
+		if(typeof data.reply_to !== 'string' || !data.reply_to.startsWith(options.ctl_channel_prefix)) {
+			debug(workerId, 'control: bad reply_to', data.reply_to);
+			return;
+		}
+		const list = Object.entries(sockets)
+			.filter(([, socket]) => !data.realm || socket.broadcastFrom?.realm === data.realm)
+			.map(([ws, socket]) => ({
+				ws,
+				topic: socket.replyTopic,
+				realm: socket.broadcastFrom?.realm,
+				routed: socket.broadcastFrom ? (socket.broadcastFrom.platform ? 'platform' : 'registered') : 'pending',
+				origin: socket.origin,
+				opened_at: socket.openedAt,
+				meta: redactMeta(socket.meta),
+			}));
+		try {
+			const redis = await options.pubSub.redis();
+			await redis.xAdd(data.reply_to, '*', { message: JSON.stringify({ gateway: options.pubSub.gateway_id, worker: workerId, sockets: list }) });
+			await redis.pExpire(data.reply_to, 60000);
+		} catch(err) {
+			debug(workerId, 'control reply failed', err.message || err);
+		}
+	}
+
 	options.pubSub?.subscribe(deliver);
 }
 
