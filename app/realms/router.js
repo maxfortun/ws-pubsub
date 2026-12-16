@@ -49,6 +49,7 @@ function redisOptions(realm, secrets) {
  * confirmed with admin (registry.check).
  *
  * options: registry (or null), platform (RedisStreams, or null), strict,
+ *   platformRealms (realm ids that always use the platform, registered or not),
  *   allowedOrigins (for platform realms), env, gatewayId, group,
  *   consumer, responseTtl, onReply(data), onBroadcast(realmId, data),
  *   onControl(data)
@@ -61,7 +62,7 @@ function redisOptions(realm, secrets) {
  * (operator requests, e.g. list_sockets) go to onControl instead.
  */
 export function createRouter(options) {
-	const { registry, platform, strict, allowedOrigins, env, gatewayId, onReply, onBroadcast = () => {}, onControl = () => {} } = options;
+	const { registry, platform, strict, allowedOrigins, platformRealms = [], env, gatewayId, onReply, onBroadcast = () => {}, onControl = () => {} } = options;
 	const broadcastTopic = realmId => `ws-${env}.bcast.${realmId}`;
 	const transports = new Map(); // "<realm>:<revision>" -> { streams, refs, subs: Map(topic -> { stop, refs }) }
 
@@ -142,7 +143,7 @@ export function createRouter(options) {
 
 	return {
 		async route(realmId, { origin, headers, conn = {} }) {
-			if(!registry) {
+			if(!registry || platformRealms.includes(realmId)) {
 				return platformRoute(realmId, origin);
 			}
 

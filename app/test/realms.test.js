@@ -72,6 +72,7 @@ describe('realm routing', { skip: !(WS_TEST_REDIS && WS_TEST_REALM_REDIS) && 'se
 				...process.env, ENV: 'test', PORT: String(port), OS_CPUS: '1',
 				REDIS_HOST: platform.hostname, REDIS_PORT: platform.port,
 				WSPA_URL: admin.url(), WSPA_TOKEN: TOKEN,
+				WS_PLATFORM_REALMS: 'pinned',
 				DEBUG: '',
 				...env,
 			},
@@ -167,6 +168,8 @@ describe('realm routing', { skip: !(WS_TEST_REDIS && WS_TEST_REALM_REDIS) && 'se
 		await sleep(50);
 		for(const r of [
 			realm('chat'),
+			// Registered by someone else, but the platform's own
+			realm('pinned'),
 			realm('off', { status: 'disabled' }),
 			realm('kafkaish', { backend: { type: 'kafka', config: { brokers: ['k:9092'] } }, secrets: {} }),
 			realm('badkey', { secrets: {}, secrets_error: 'Realm secrets cannot be opened' }),
@@ -231,6 +234,12 @@ describe('realm routing', { skip: !(WS_TEST_REDIS && WS_TEST_REALM_REDIS) && 'se
 	it('keeps unregistered realms on the platform Redis, without asking admin', async () => {
 		const asked = admin.checks.length;
 		assert.ok(await echoes('dating', 'ws-test.req.dating', platformRedis));
+		assert.equal(admin.checks.length, asked);
+	});
+
+	it('keeps a platform realm on the platform Redis even when someone registered it', async () => {
+		const asked = admin.checks.length;
+		assert.ok(await echoes('pinned', 'ws-test.req.pinned', platformRedis));
 		assert.equal(admin.checks.length, asked);
 	});
 

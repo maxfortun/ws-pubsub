@@ -77,6 +77,10 @@ export default {
 		// Refuse realms not registered in ws-pubsub-admin (otherwise they use
 		// the platform Redis, as without a registry; agents always refuse them)
 		strict: process.env.WS_REALMS_STRICT === 'true',
+		// The platform's own realms (e.g. dating): always the platform Redis,
+		// never looked up in ws-pubsub-admin, so nobody can register one there
+		// and take its traffic
+		platformRealms: list(process.env.WS_PLATFORM_REALMS),
 		// Origins allowed for platform realms (registered realms have their own)
 		allowedOrigins: list(process.env.WS_ALLOWED_ORIGINS),
 		env: ENV,

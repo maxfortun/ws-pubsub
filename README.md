@@ -244,6 +244,7 @@ over what admin sends:
 | `WS_ADMIN_CHECK_TIMEOUT` | `3s` | How long a connection waits for admin's check. |
 | `WS_ADMIN_CHECK_REQUIRED` | `false` | Refuse connections admin didn't confirm (it's unreachable or slow) instead of allowing them on the last settings. |
 | `WS_REALMS_STRICT` | `false` | Refuse unregistered realms (hosted mode). |
+| `WS_PLATFORM_REALMS` | | Comma-separated realm ids that always use the platform Redis, registered or not, so nobody can register one in ws-pubsub-admin and take its traffic (e.g. `dating,anon-chat`). |
 
 `WS_ALLOWED_ORIGINS` applies to platform and unregistered realms only.
 

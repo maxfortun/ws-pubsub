@@ -7,13 +7,20 @@ const close = ({socket, data}) => {
 	socket.close();
 };
 
-// metadata set
+// metadata set: merged into the socket's; a key set to null is removed
+// (a backend signing a connection out clears who it was)
 const set_meta = ({socket, data}) => {
 	debug('Backend set metadata', data);
 	if(!socket.meta) {
 		socket.meta = {};
 	}
-	Object.assign(socket.meta, data.meta); 
+	for(const [key, value] of Object.entries(data.meta || {})) {
+		if(value === null) {
+			delete socket.meta[key];
+		} else {
+			socket.meta[key] = value;
+		}
+	}
 };
 
 export default {

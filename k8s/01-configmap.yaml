@@ -4,6 +4,10 @@ metadata:
   namespace: dpsrv
   name: ws-pubsub-dev
 data:
+  # The platform's own realms: always the platform Redis, never registrable in ws-pubsub-admin
+  WS_PLATFORM_REALMS: 'dating,anon-chat'
+  # Any other realm must be registered in ws-pubsub-admin
+  WS_REALMS_STRICT: 'true'
   DEBUG: '*,redis*'
 ---
 apiVersion: v1
@@ -12,4 +16,8 @@ metadata:
   namespace: dpsrv
   name: ws-pubsub-prod
 data:
+  # The platform's own realms: always the platform Redis, never registrable in ws-pubsub-admin
+  WS_PLATFORM_REALMS: 'dating,anon-chat'
+  # Any other realm must be registered in ws-pubsub-admin
+  WS_REALMS_STRICT: 'true'
   DEBUG: '*'
